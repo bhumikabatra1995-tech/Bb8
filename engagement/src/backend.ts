@@ -3,9 +3,12 @@
  * database. Without them the app runs in practice mode, on this device only.
  */
 export type Picture = { n: number; open: boolean }
-export type Me = { name: string | null; pictures: Picture[]; mine: { n: number; text: string; picked: boolean }[] }
-export type Caption = { id: string; n: number; text: string; hidden: boolean; picked: boolean; by: string | null }
-export type Host = { pictures: Picture[]; captions: Caption[]; scores: { name: string; points: number }[]; guests: number; senders: number }
+export type Me = { name: string | null; pictures: Picture[]; mine: { n: number; text: string; picked: boolean }[]; results: Results | null }
+export type Score = { name: string; points: number }
+export type Result = { id: string; n: number; text: string; by: string; votes: number; won: boolean; own?: boolean }
+export type Results = { captions: Result[]; scores: Score[] }
+export type Caption = { id: string; n: number; text: string; hidden: boolean; picked: boolean; won: boolean; votes: number; voted: boolean; by: string | null }
+export type Host = { pictures: Picture[]; captions: Caption[]; scores: Score[]; shared: boolean; guests: number; senders: number }
 
 const url = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim().replace(/\/+$/, '')
 const key = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim()
@@ -35,6 +38,7 @@ const MESSAGES: Record<string, string> = {
   closed: 'This one has closed, so new captions can’t go in.',
   not_joined: 'Please add your name again.',
   short_code: 'Use at least 4 characters.',
+  not_voted: 'Vote on every number first.',
   gone: 'That caption is no longer there.',
 }
 export class AppError extends Error {
@@ -74,7 +78,9 @@ export const api = {
   me: () => rpc<Me>('me', { p_device: device }),
   join: (name: string) => rpc<void>('join', { p_device: device, p_name: name }),
   submit: (n: number, text: string) => rpc<void>('submit', { p_device: device, p_n: n, p_text: text }),
-  host: (code: string) => rpc<Host>('host', { p_code: code }),
+  host: (code: string) => rpc<Host>('host', { p_code: code, p_voter: device }),
+  vote: (code: string, id: string, on: boolean) => rpc<void>('vote', { p_code: code, p_voter: device, p_id: id, p_on: on }),
+  share: (code: string, on: boolean) => rpc<void>('share', { p_code: code, p_on: on }),
   pick: (code: string, id: string, on: boolean) => rpc<string | null>('pick', { p_code: code, p_id: id, p_on: on }),
   hide: (code: string, id: string, on: boolean) => rpc<void>('hide', { p_code: code, p_id: id, p_on: on }),
   open: (code: string, n: number, on: boolean) => rpc<void>('open', { p_code: code, p_n: n, p_on: on }),
@@ -85,10 +91,10 @@ export const api = {
 
 /* ---------- practice mode: the same rules, on this device ---------- */
 
-type Args = Partial<{ p_device: string; p_name: string; p_n: number; p_text: string; p_code: string; p_id: string; p_on: boolean; p_total: number; p_new: string }>
+type Args = Partial<{ p_device: string; p_name: string; p_n: number; p_text: string; p_code: string; p_id: string; p_on: boolean; p_total: number; p_new: string; p_voter: string }>
 type Guest = { id: string; name: string }
 type Entry = { id: string; guest: string; n: number; text: string; hidden: boolean; picked: boolean }
-type Db = { code: string; total: number; closed: number[]; guests: Guest[]; entries: Entry[] }
+type Db = { code: string; total: number; closed: number[]; guests: Guest[]; entries: Entry[]; shared?: boolean; votes?: { voter: string; n: number; entry: string }[] }
 
 const SAMPLES: [number, string][] = [
   [1, 'When the bill arrives and everyone suddenly needs the bathroom'],
@@ -111,15 +117,31 @@ function practice(fn: string, a: Args): unknown {
   const raw = saved.get('caption-practice')
   const db: Db = raw ? JSON.parse(raw) : fresh()
   const save = () => saved.set('caption-practice', JSON.stringify(db))
-  const pictures = Array.from({ length: db.total }, (_, i) => ({ n: i + 1, open: !db.closed.includes(i + 1) }))
+  const pictures = Array.from({ length: db.total }, (_, i) => ({ n: i + 1, open: !db.shared && !db.closed.includes(i + 1) }))
   const name = (id: string) => db.guests.find((g) => g.id === id)?.name ?? ''
 
   if (a.p_code !== undefined && a.p_code.trim().toUpperCase() !== db.code.toUpperCase()) throw new AppError('bad_code')
   const entry = db.entries.find((e) => e.id === a.p_id)
+  const votes = (db.votes ??= [])
+  const counted = db.entries.filter((e) => e.n <= db.total).map((e) => ({ ...e, votes: votes.filter((v) => v.entry === e.id).length }))
+  const board = counted.map((e) => {
+    const rivals = counted.filter((x) => x.n === e.n)
+    const top = Math.max(...rivals.filter((x) => !x.hidden).map((x) => x.votes))
+    return { ...e, won: e.picked || (!!db.shared && !rivals.some((x) => x.picked) && !e.hidden && e.votes > 0 && e.votes === top) }
+  })
+  const scores = db.guests
+    .map((g) => ({ name: g.name, points: board.filter((e) => e.won && e.guest === g.id).length }))
+    .filter((s) => s.points)
+    .sort((x, y) => y.points - x.points || x.name.localeCompare(y.name))
 
   switch (fn) {
     case 'me':
-      return { name: name(a.p_device!) || null, pictures, mine: db.entries.filter((e) => e.guest === a.p_device) }
+      return { name: name(a.p_device!) || null, pictures, mine: board.filter((e) => e.guest === a.p_device).map((e) => ({ n: e.n, text: e.text, picked: e.won })),
+        results: db.shared && name(a.p_device!) ? {
+          captions: board.filter((e) => !e.hidden).map((e) => ({ ...e, by: name(e.guest), own: e.guest === a.p_device }))
+            .sort((x, y) => x.n - y.n || +y.won - +x.won || y.votes - x.votes),
+          scores,
+        } : null }
     case 'join': {
       const v = a.p_name!.trim().replace(/\s+/g, ' ').slice(0, 30)
       if (db.guests.some((g) => g.id !== a.p_device && g.name.toLowerCase() === v.toLowerCase())) throw new AppError('name_taken')
@@ -129,29 +151,38 @@ function practice(fn: string, a: Args): unknown {
     case 'submit': {
       if (!name(a.p_device!)) throw new AppError('not_joined')
       const mine = db.entries.find((e) => e.guest === a.p_device && e.n === a.p_n)
-      if (db.closed.includes(a.p_n!) || a.p_n! > db.total || mine?.picked) throw new AppError('closed')
+      if (db.shared || db.closed.includes(a.p_n!) || a.p_n! > db.total || mine?.picked) throw new AppError('closed')
       const text = a.p_text!.trim().slice(0, 140)
       if (mine) mine.text = text
       else db.entries.push({ id: uuid(), guest: a.p_device!, n: a.p_n!, text, hidden: false, picked: false })
       return save()
     }
     case 'host': {
-      const scores = db.guests
-        .map((g) => ({ name: g.name, points: db.entries.filter((e) => e.picked && e.guest === g.id).length }))
-        .filter((s) => s.points)
-        .sort((x, y) => y.points - x.points || x.name.localeCompare(y.name))
-      const captions = db.entries.map(({ guest, ...e }) => ({ ...e, by: e.picked ? name(guest) : null }))
-      return { pictures, captions, scores, guests: db.guests.length, senders: new Set(db.entries.map((e) => e.guest)).size }
+      const captions = board.map(({ guest, ...e }) => ({
+        ...e, voted: votes.some((v) => v.entry === e.id && v.voter === a.p_voter), by: e.picked || db.shared ? name(guest) : null,
+      }))
+      return { pictures, captions, scores, shared: !!db.shared, guests: db.guests.length, senders: new Set(db.entries.map((e) => e.guest)).size }
     }
     case 'pick':
       if (!entry) throw new AppError('gone')
       entry.picked = a.p_on!
       save()
       return a.p_on ? name(entry.guest) : null
-    case 'hide': if (entry) entry.hidden = a.p_on!; return save()
+    case 'vote':
+      if (!entry) throw new AppError('gone')
+      db.votes = votes.filter((v) => !(v.voter === a.p_voter && v.n === entry.n))
+      if (a.p_on) db.votes.push({ voter: a.p_voter!, n: entry.n, entry: entry.id })
+      return save()
+    case 'share': {
+      const shown = board.filter((e) => !e.hidden)
+      if (a.p_on && (!shown.length || shown.some((e) => !shown.some((x) => x.n === e.n && (x.picked || x.votes))))) throw new AppError('not_voted')
+      db.shared = a.p_on
+      return save()
+    }
+    case 'hide': if (entry) entry.hidden = a.p_on!; if (a.p_on) db.votes = votes.filter((v) => v.entry !== a.p_id); return save()
     case 'open': db.closed = db.closed.filter((n) => n !== a.p_n); if (!a.p_on) db.closed.push(a.p_n!); return save()
     case 'total': db.total = Math.max(1, Math.min(60, a.p_total!)); return save()
     case 'new_code': if (a.p_new!.trim().length < 4) throw new AppError('short_code'); db.code = a.p_new!.trim(); return save()
-    case 'clear': db.guests = []; db.entries = []; db.closed = []; return save()
+    case 'clear': db.guests = []; db.entries = []; db.closed = []; db.votes = []; db.shared = false; return save()
   }
 }

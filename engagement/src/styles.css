@@ -119,7 +119,8 @@ textarea.field { resize: none; overflow: hidden; }
 .heart path { fill: none; stroke: var(--ice); stroke-width: 2; }
 .dots3 { min-height: 44px; border: 0; background: none; color: var(--soft); }
 .dots3 svg { width: 20px; height: 20px; fill: currentColor; display: block; margin: auto; }
-.more { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; padding: 0 12px 12px; }
+.pick:disabled { cursor: default; color: inherit; }
+.more { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; padding: 0 12px 12px 43px; }
 .mine .heart path { fill: var(--white); stroke: var(--white); }
 @media (hover: hover) { .cap:has(.pick:hover) { border-color: var(--white); } }
 .cap p { padding: 11px 12px; color: var(--soft); }

@@ -157,11 +157,16 @@ begin
   from public.caption_settings s);
 end $$;
 
--- One vote per host phone for each number. Voting again moves it.
+-- One vote per host phone for each number. Voting again moves it. Voting on a
+-- number ends once a name is revealed there, so nobody votes with names showing.
 create or replace function public.caption_vote(p_code text, p_voter uuid, p_id uuid, p_on boolean) returns void
 language plpgsql security definer set search_path = '' as $$
 begin
   perform public.caption_check(p_code);
+  if (select shared from public.caption_settings) or exists (
+      select 1 from public.caption_entries e join public.caption_entries p on p.n = e.n and p.picked where e.id = p_id) then
+    raise exception 'decided';
+  end if;
   if p_on then
     insert into public.caption_votes (voter, n, entry)
     select p_voter, e.n, e.id from public.caption_entries e where e.id = p_id and not e.hidden

@@ -47,6 +47,7 @@ const MESSAGES: Record<string, string> = {
   closed: 'This one has closed, so new captions can’t go in.',
   not_joined: 'Please add your name again.',
   short_code: 'Use at least 4 characters.',
+  decided: 'Voting on this number is over, because its name was revealed.',
   not_voted: 'Vote on every number first.',
   gone: 'That caption is no longer there.',
 }
@@ -179,6 +180,7 @@ function practice(fn: string, a: Args): unknown {
       return a.p_on ? name(entry.guest) : null
     case 'vote':
       if (!entry) throw new AppError('gone')
+      if (db.shared || db.entries.some((e) => e.n === entry.n && e.picked)) throw new AppError('decided')
       db.votes = votes.filter((v) => !(v.voter === a.p_voter && v.n === entry.n))
       if (a.p_on) db.votes.push({ voter: a.p_voter!, n: entry.n, entry: entry.id })
       return save()

@@ -71,6 +71,7 @@ function Desk({ code, route, accept, leave }: { code: string; route: string[]; a
     return { ...c, voted, votes: c.votes + Number(voted) - Number(c.voted) }
   })
   const vote = async (c: Caption) => {
+    if (data.shared || captions.some((x) => x.n === c.n && x.picked)) return
     setTapped((t) => ({ ...t, [c.n]: c.voted ? null : c.id }))
     await run(api.vote(code, c.id, !c.voted))
     setTapped(({ [c.n]: _, ...rest }) => rest)
@@ -78,7 +79,7 @@ function Desk({ code, route, accept, leave }: { code: string; route: string[]; a
   const rounds = data.pictures.map(({ n }) => {
     const all = captions.filter((c) => c.n === n)
     const list = all.filter((c) => !c.hidden)
-    return { n, list, hidden: all.filter((c) => c.hidden), sent: all.length, voted: list.some((c) => c.picked || c.votes > 0) }
+    return { n, list, hidden: all.filter((c) => c.hidden), sent: all.length, voted: list.some((c) => c.picked || c.votes > 0), over: data.shared || all.some((c) => c.picked) }
   })
 
   return (
@@ -92,13 +93,13 @@ function Desk({ code, route, accept, leave }: { code: string; route: string[]; a
         n: r.n, state: r.voted ? 'done' : r.list.length ? 'ready' : 'todo', label: `Number ${r.n}, ${r.voted ? 'voted on' : r.list.length ? 'needs a vote' : 'no captions yet'}`,
       }))} />
       {(problem || error) && <p className="offline" role="alert">{problem || error?.message}</p>}
-      <p className="hint">{data.shared ? 'Results are shared, so names are showing.' : 'Tap your favorite for each number. Names are hidden.'}</p>
+      <p className="hint">{data.shared ? 'Voting is closed. Everyone can see the results. Take them back to vote again.' : 'Tap your favorite, then reveal who wrote it.'}</p>
       <div className="rounds">
         {rounds.map((r) => (
           <section key={r.n} id={`round${r.n}`} className="set">
             <h2><span className={`orb ${r.voted ? 'done' : r.list.length ? 'ready' : 'todo'}`}><span className="sr">Number </span>{r.n}</span>
               <small>{r.sent ? `${r.sent} of ${data.guests} sent` : 'No captions yet'}</small></h2>
-            {r.list.length > 0 && <ul>{r.list.map((c) => <Row key={c.id} c={c} shared={data.shared} vote={() => vote(c)} reveal={() => setShown(c)} hide={() => run(api.hide(code, c.id, true))} />)}</ul>}
+            {r.list.length > 0 && <ul>{r.list.map((c) => <Row key={c.id} c={c} over={r.over} shared={data.shared} vote={() => vote(c)} reveal={() => setShown(c)} hide={() => run(api.hide(code, c.id, true))} />)}</ul>}
             {r.hidden.length > 0 && (
               <details><summary>{r.hidden.length} hidden</summary>
                 <ul>{r.hidden.map((c) => <li key={c.id} className="cap"><p>{c.text}</p><button className="btn small" onClick={() => run(api.hide(code, c.id, false))}>Show again</button></li>)}</ul>
@@ -116,21 +117,22 @@ function Desk({ code, route, accept, leave }: { code: string; route: string[]; a
 
 const jump = (n: number) => document.getElementById(`round${n}`)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
 
-/** The whole caption is the vote button. Rarer actions sit behind the dots. */
-function Row({ c, shared, vote, reveal, hide }: { c: Caption; shared: boolean; vote: () => void; reveal: () => void; hide: () => void }) {
+/** The whole caption is the vote button. Voting offers the reveal; revealing ends voting on that number. */
+function Row({ c, over, shared, vote, reveal, hide }: { c: Caption; over: boolean; shared: boolean; vote: () => void; reveal: () => void; hide: () => void }) {
   const [more, setMore] = useState(false)
   return (
     <li className={`cap ${c.voted || c.won ? 'sparkly' : ''} ${c.voted ? 'mine' : ''}`}>
       {(c.voted || c.won) && <Sparkles />}
-      <button className="pick" aria-pressed={c.voted} onClick={vote}>
+      <button className="pick" aria-pressed={c.voted} disabled={over} onClick={vote}>
         <svg className="heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5C5 15.6 2.5 12.3 2.5 8.7A5 5 0 0 1 12 6.7a5 5 0 0 1 9.5 2c0 3.6-2.5 6.9-9.5 11.8z" /></svg>
-        <span>{c.text}{c.by && <b>{c.by}{c.won ? ', winner' : ''}</b>}</span>
+        <span>{c.text}{c.picked && c.by && <b>{c.by}, winner</b>}</span>
         {c.votes > 0 && <em aria-label={plural(c.votes, 'vote')}>{c.votes}</em>}
       </button>
       <button className="dots3" aria-expanded={more} aria-label={`More for “${c.text}”`} onClick={() => setMore(!more)}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg></button>
+      {!over && c.voted && <div className="more"><button className="btn small" onClick={reveal}>Reveal name</button></div>}
       {more && (
         <div className="more">
-          {!shared && <button className="btn small" onClick={() => { setMore(false); reveal() }}>{c.picked ? 'See the reveal' : 'Reveal writer now'}</button>}
+          {c.picked && !shared && <button className="btn small" onClick={() => { setMore(false); reveal() }}>See the reveal again</button>}
           <button className="btn small" onClick={() => { setMore(false); hide() }}>Hide</button>
         </div>
       )}

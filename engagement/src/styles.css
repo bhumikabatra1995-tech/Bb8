@@ -38,6 +38,13 @@ button { cursor: pointer; touch-action: manipulation; }
 .lead { font-size: 17px; color: var(--soft); max-width: 34ch; }
 .sub { color: var(--soft); margin-top: 8px; }
 
+/* guest and host toggle */
+.mode { position: absolute; z-index: 2; top: calc(env(safe-area-inset-top) + 70px); left: 50%; translate: -50%; display: flex; padding: 4px; border-radius: 28px; border: 1px solid #5a6ba6; background: #0a1746; }
+.mode button { min-width: 96px; min-height: 44px; border: 0; border-radius: 24px; background: none; color: var(--soft); font-weight: 600; }
+.mode [aria-pressed='true'] { background: var(--white); color: var(--navy); }
+.hosting .page { padding-top: calc(env(safe-area-inset-top) + 142px); }
+.hosting .to-host { display: none; }
+
 /* join */
 .join { text-align: center; align-items: center; }
 .join h1 { font-size: clamp(58px, 17vw, 92px); line-height: .95; text-shadow: 0 0 44px rgb(157 184 255 / .55); }

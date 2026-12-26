@@ -1,17 +1,16 @@
 import qrcode from 'qrcode-generator'
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { api, AppError, live, PRACTICE_CODE, sample, saved, type Caption, type Host as HostData } from './backend'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
+import { api, AppError, hostCode, live, PRACTICE_CODE, sample, type Caption, type Host as HostData } from './backend'
 import { Burst, Strand } from './Decor'
 import Results from './Results'
 import { go, usePoll } from './util'
 
-const KEY = 'caption-host-code'
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
 
 export default function Host({ route }: { route: string[] }) {
-  const [code, setCode] = useState(() => saved.get(KEY))
-  const accept = (c: string) => { saved.set(KEY, c); setCode(c) }
-  const leave = useCallback(() => { saved.drop(KEY); setCode(null) }, [])
+  const code = useSyncExternalStore(hostCode.listen, hostCode.get)
+  const accept = hostCode.set
+  const leave = useCallback(() => hostCode.set(null), [])
   return code ? <Desk code={code} route={route} accept={accept} leave={leave} /> : <Door accept={accept} />
 }
 

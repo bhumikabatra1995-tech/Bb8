@@ -23,6 +23,15 @@ export const saved = {
   drop: (k: string) => { memory.delete(k); try { localStorage.removeItem(k) } catch { /* private window */ } },
 }
 
+/** The host code is remembered on this device; listeners hear when it comes or goes. */
+const HOST_KEY = 'caption-host-code'
+const listeners = new Set<() => void>()
+export const hostCode = {
+  get: () => saved.get(HOST_KEY),
+  set: (code: string | null) => { if (code) saved.set(HOST_KEY, code); else saved.drop(HOST_KEY); listeners.forEach((f) => f()) },
+  listen: (f: () => void) => { listeners.add(f); return () => { listeners.delete(f) } },
+}
+
 const uuid = () => {
   const b = crypto.getRandomValues(new Uint8Array(16))
   b[6] = (b[6] & 15) | 64

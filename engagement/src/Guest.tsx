@@ -23,7 +23,7 @@ export default function Guest({ route }: { route: string[] }) {
         <div className="once"><Burst /></div>
         <header className="results-head"><Sticker /><h1>The results are in</h1></header>
         <Results data={me.results} />
-        <p className="results-foot"><button className="link" onClick={() => go('host')}>Host</button></p>
+        <p className="results-foot"><button className="link to-host" onClick={() => go('host')}>Host</button></p>
       </main>
     )
   }
@@ -63,7 +63,7 @@ function Join({ me, refresh }: { me: Me; refresh: () => Promise<void> }) {
         <p id="name-note" className={problem ? 'note bad' : 'note'} role="status">{problem || 'Your captions stay anonymous until the results.'}</p>
         <button className="btn main" disabled={busy}>{me.name ? 'Save name' : 'Start captioning'}</button>
       </form>
-      <button className="link" onClick={() => go('host')}>I’m a host</button>
+      <button className="link to-host" onClick={() => go('host')}>I’m a host</button>
     </main>
   )
 }
@@ -111,7 +111,7 @@ function Sheet({ me, refresh }: { me: Me; refresh: () => Promise<void> }) {
     <main className="page sheet">
       <header className="bar">
         <button className="link" onClick={() => go('name')} aria-label={`Change name, currently ${me.name}`}>{me.name}</button>
-        <button className="link" onClick={() => go('host')}>Host</button>
+        <button className="link to-host" onClick={() => go('host')}>Host</button>
       </header>
       <div className="sheet-head">
         <div>

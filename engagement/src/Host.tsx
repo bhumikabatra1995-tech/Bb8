@@ -1,7 +1,8 @@
 import qrcode from 'qrcode-generator'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
 import { api, AppError, hostCode, live, PRACTICE_CODE, sample, type Caption, type Host as HostData } from './backend'
-import { Burst, Strand } from './Decor'
+import { Burst, Sticker, Strand } from './Decor'
+import { Mode } from './Mode'
 import Results from './Results'
 import { go, usePoll } from './util'
 
@@ -32,8 +33,7 @@ function Door({ accept }: { accept: (c: string) => void }) {
   }
   return (
     <main className="page mid join">
-      <h1>Hosts only</h1>
-      <p className="lead">See every caption, vote for your favorites, and share the results.</p>
+      <h1>Host side</h1>
       <form onSubmit={submit} noValidate>
         <label htmlFor="code">Host code</label>
         <input id="code" className="field code" value={code} autoComplete="off" autoCapitalize="characters" autoCorrect="off" spellCheck={false} enterKeyHint="go"
@@ -46,38 +46,122 @@ function Door({ accept }: { accept: (c: string) => void }) {
   )
 }
 
+type Act = (job: Promise<unknown>) => Promise<void>
+
 function Desk({ code, route, accept, leave }: { code: string; route: string[]; accept: (c: string) => void; leave: () => void }) {
   const load = useCallback(() => api.host(code), [code])
   const { data, error, refresh } = usePoll(load, 3000)
   const [problem, setProblem] = useState('')
+  const [settings, setSettings] = useState(false)
+  const [shown, setShown] = useState<Caption | null>(null)
+  const [tapped, setTapped] = useState<Record<number, string | null>>({}) // votes on their way to the server
   useEffect(() => { if (error?.code === 'bad_code') leave() }, [error, leave])
 
-  const run = async (job: Promise<unknown>) => {
+  const run: Act = async (job) => {
     try { await job; setProblem('') } catch (x) { setProblem((x as AppError).message) }
     await refresh()
   }
   if (!data) return <main className="page mid"><p className="lead" role="status">{error ? error.message : 'Opening…'}</p></main>
+  if (route[0] === 'results' && data.shared) return <Shown data={data} />
 
-  const n = Number(route[0])
-  const picture = data.pictures.find((p) => p.n === n)
-  const results = route[0] === 'results' && data.shared
-  const tab = route[0] === 'scores' ? 'scores' : route[0] === 'setup' ? 'setup' : ''
+  const captions = data.captions.map((c) => {
+    const mine = tapped[c.n]
+    if (mine === undefined) return c
+    const voted = mine === c.id
+    return { ...c, voted, votes: c.votes + Number(voted) - Number(c.voted) }
+  })
+  const vote = async (c: Caption) => {
+    setTapped((t) => ({ ...t, [c.n]: c.voted ? null : c.id }))
+    await run(api.vote(code, c.id, !c.voted))
+    setTapped(({ [c.n]: _, ...rest }) => rest)
+  }
+  const rounds = data.pictures.map(({ n }) => {
+    const all = captions.filter((c) => c.n === n)
+    const list = all.filter((c) => !c.hidden)
+    return { n, list, hidden: all.filter((c) => c.hidden), sent: all.length, voted: list.some((c) => c.picked || c.votes > 0) }
+  })
+
   return (
-    <main className="page wide">
+    <main className="page wide desk">
+      <header className="top">
+        <Mode on="host" />
+        <p>{data.guests} joined, {data.senders} sent</p>
+        <button className="btn small" onClick={() => setSettings(true)}>Settings</button>
+      </header>
+      <Strand onPick={jump} bulbs={rounds.map((r) => ({
+        n: r.n, state: r.voted ? 'done' : r.list.length ? 'ready' : 'todo', label: `Number ${r.n}, ${r.voted ? 'voted on' : r.list.length ? 'needs a vote' : 'no captions yet'}`,
+      }))} />
       {(problem || error) && <p className="offline" role="alert">{problem || error?.message}</p>}
-      {picture ? <Captions key={n} n={n} data={data} code={code} run={run} refresh={refresh} />
-        : results ? <Shown data={data} />
-        : tab === 'scores' ? <Scores data={data} />
-        : tab === 'setup' ? <Setup data={data} code={code} run={run} accept={accept} leave={leave} />
-        : <Pictures data={data} code={code} run={run} />}
-      {!picture && !results && (
-        <nav className="tabs" aria-label="Host">
-          {[['', 'Captions'], ['scores', 'Scores'], ['setup', 'Set up']].map(([to, label]) => (
-            <button key={label} aria-current={tab === to ? 'page' : undefined} onClick={() => go(to ? `host-${to}` : 'host')}>{label}</button>
-          ))}
-        </nav>
-      )}
+      <p className="hint">{data.shared ? 'Results are shared, so names are showing.' : 'Tap your favorite for each number. Names are hidden.'}</p>
+      <div className="rounds">
+        {rounds.map((r) => (
+          <section key={r.n} id={`round${r.n}`} className="set">
+            <h2><span className={`orb ${r.voted ? 'done' : r.list.length ? 'ready' : 'todo'}`}><span className="sr">Number </span>{r.n}</span>
+              <small>{r.sent ? `${r.sent} of ${data.guests} sent` : 'No captions yet'}</small></h2>
+            {r.list.length > 0 && <ul>{r.list.map((c) => <Row key={c.id} c={c} shared={data.shared} vote={() => vote(c)} reveal={() => setShown(c)} hide={() => run(api.hide(code, c.id, true))} />)}</ul>}
+            {r.hidden.length > 0 && (
+              <details><summary>{r.hidden.length} hidden</summary>
+                <ul>{r.hidden.map((c) => <li key={c.id} className="cap"><p>{c.text}</p><button className="btn small" onClick={() => run(api.hide(code, c.id, false))}>Show again</button></li>)}</ul>
+              </details>
+            )}
+          </section>
+        ))}
+      </div>
+      <Dock rounds={rounds} shared={data.shared} share={(on) => run(api.share(code, on))} />
+      {shown && <Reveal caption={shown} code={code} close={() => { setShown(null); void refresh() }} />}
+      {settings && <Settings data={data} code={code} run={run} accept={accept} leave={leave} close={() => setSettings(false)} />}
     </main>
+  )
+}
+
+const jump = (n: number) => document.getElementById(`round${n}`)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+
+/** The whole caption is the vote button. Rarer actions sit behind the dots. */
+function Row({ c, shared, vote, reveal, hide }: { c: Caption; shared: boolean; vote: () => void; reveal: () => void; hide: () => void }) {
+  const [more, setMore] = useState(false)
+  return (
+    <li className={`cap ${c.voted ? 'mine' : ''} ${c.won ? 'won' : ''}`}>
+      <button className="pick" aria-pressed={c.voted} onClick={vote}>
+        <svg className="heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5C5 15.6 2.5 12.3 2.5 8.7A5 5 0 0 1 12 6.7a5 5 0 0 1 9.5 2c0 3.6-2.5 6.9-9.5 11.8z" /></svg>
+        <span>{c.text}{c.by && <b>{c.by}{c.won ? ', winner' : ''}</b>}</span>
+        {c.votes > 0 && <em aria-label={plural(c.votes, 'vote')}>{c.votes}</em>}
+      </button>
+      <button className="dots3" aria-expanded={more} aria-label={`More for “${c.text}”`} onClick={() => setMore(!more)}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg></button>
+      {more && (
+        <div className="more">
+          {!shared && <button className="btn small" onClick={() => { setMore(false); reveal() }}>{c.picked ? 'See the reveal' : 'Reveal writer now'}</button>}
+          <button className="btn small" onClick={() => { setMore(false); hide() }}>Hide</button>
+        </div>
+      )}
+    </li>
+  )
+}
+
+/** Always one clear next step: vote on what's left, then share, then the big screen. */
+function Dock({ rounds, shared, share }: { rounds: { n: number; list: Caption[]; voted: boolean }[]; shared: boolean; share: (on: boolean) => Promise<void> }) {
+  const [sure, setSure] = useState(false)
+  const playing = rounds.filter((r) => r.list.length)
+  const next = playing.find((r) => !r.voted)
+  const done = playing.filter((r) => r.voted).length
+  return (
+    <div className="dock split">
+      {shared ? <>
+        <p>Results are on everyone’s phones</p>
+        <button className="btn" onClick={() => share(false)}>Take back</button>
+        <button className="btn main" onClick={() => go('host-results')}>Big screen</button>
+      </> : !playing.length ? <p>Captions will appear here as guests send them.</p>
+        : next ? <>
+          <p>Voted on {done} of {playing.length}</p>
+          <button className="btn main" onClick={() => jump(next.n)}>Vote on number {next.n}</button>
+        </> : sure ? <>
+          <p>Show everyone the winners and who wrote what?</p>
+          <button className="btn" onClick={() => setSure(false)}>Not yet</button>
+          <button className="btn main" onClick={() => { setSure(false); void share(true) }}>Yes, share</button>
+        </> : <>
+          <p>All {playing.length} voted on</p>
+          <button className="btn main" onClick={() => setSure(true)}>Share results</button>
+        </>}
+    </div>
   )
 }
 
@@ -85,128 +169,11 @@ function Shown({ data }: { data: HostData }) {
   const captions = data.captions.filter((c) => !c.hidden).map((c) => ({ ...c, by: c.by ?? '' }))
     .sort((a, b) => Number(b.won) - Number(a.won) || b.votes - a.votes)
   return (
-    <>
+    <main className="page wide">
       <div className="once"><Burst /></div>
-      <header className="bar"><button className="link" onClick={() => go('host')}>‹ Back to host side</button></header>
-      <header className="results-head"><h1>The results are in</h1></header>
+      <header className="top"><Sticker /><h1>The results are in</h1><button className="link" onClick={() => go('host')}>Close</button></header>
       <Results data={{ captions, scores: data.scores }} />
-    </>
-  )
-}
-
-const votedOn = (data: HostData, n: number) => data.captions.some((c) => c.n === n && !c.hidden && (c.picked || c.votes > 0))
-
-/** Appears under the numbers: progress, then the button that sends results to every phone. */
-function Share({ data, code, run }: { data: HostData; code: string; run: Act }) {
-  const [sure, setSure] = useState(false)
-  const rounds = data.pictures.map((p) => p.n).filter((n) => data.captions.some((c) => c.n === n && !c.hidden))
-  const left = rounds.filter((n) => !votedOn(data, n))
-  if (data.shared) {
-    return (
-      <section className="share">
-        <h2>The results are on everyone’s phones</h2>
-        <div className="tools"><button className="btn main" onClick={() => go('host-results')}>Show them on this screen</button>
-          <button className="btn" onClick={() => run(api.share(code, false))}>Take the results back</button></div>
-      </section>
-    )
-  }
-  if (!rounds.length) return null
-  return (
-    <section className="share">
-      <h2>{left.length ? `Voted on ${rounds.length - left.length} of ${rounds.length}` : 'Every number has a vote'}</h2>
-      <p>{sure ? 'Everyone will see the winners, all the captions and who wrote them. New captions will stop.'
-        : left.length ? `Still to vote on: ${left.join(', ')}. Then you can share the results.` : 'You’re ready to send the results to everyone’s phone.'}</p>
-      <div className="tools">
-        {sure ? <><button className="btn main" onClick={() => { setSure(false); void run(api.share(code, true)) }}>Yes, share with everyone</button><button className="btn" onClick={() => setSure(false)}>Not yet</button></>
-          : <button className="btn main" disabled={left.length > 0} onClick={() => setSure(true)}>Share the results</button>}
-      </div>
-    </section>
-  )
-}
-
-function Pictures({ data, code, run }: { data: HostData; code: string; run: Act }) {
-  return (
-    <>
-      <h1 className="tight">Pick a number to see its captions</h1>
-      <p className="sub">{plural(data.guests, 'guest')} joined, {data.senders} sent at least one caption</p>
-      <Strand
-        onPick={(n) => go(`host-${n}`)}
-        bulbs={data.pictures.map(({ n, open }) => {
-          const all = data.captions.filter((c) => c.n === n)
-          const won = votedOn(data, n)
-          const note = `${all.length} of ${data.guests} sent${open ? '' : ', closed'}`
-          return { n, state: won ? 'won' : all.length ? 'done' : open ? 'todo' : 'closed', note, label: `Number ${n}, ${note}${won ? ', voted on' : ''}` }
-        })}
-      />
-      <Share data={data} code={code} run={run} />
-    </>
-  )
-}
-
-/** Numbers whose captions this screen has uncovered. */
-const uncovered = new Set<number>()
-
-type Act = (job: Promise<unknown>) => Promise<void>
-
-function Captions({ n, data, code, run, refresh }: { n: number; data: HostData; code: string; run: Act; refresh: () => Promise<void> }) {
-  const [shown, setShown] = useState<Caption | null>(null)
-  const [tidy, setTidy] = useState(false)
-  const open = data.pictures.find((p) => p.n === n)!.open
-  const all = data.captions.filter((c) => c.n === n)
-  const visible = tidy ? all : all.filter((c) => !c.hidden)
-  const last = data.pictures.length
-  const [covered, setCovered] = useState(() => !uncovered.has(n) && !all.some((c) => c.picked))
-  return (
-    <>
-      <header className="bar">
-        <button className="link" onClick={() => go('host')}>‹ All numbers</button>
-        <span className="steps">
-          <button className="btn sq" disabled={n === 1} onClick={() => go(`host-${n - 1}`)} aria-label="Previous number">‹</button>
-          <button className="btn sq" disabled={n === last} onClick={() => go(`host-${n + 1}`)} aria-label="Next number">›</button>
-        </span>
-      </header>
-      <div className="head">
-        <div className="orb lit" aria-hidden="true">{n}</div>
-        <div><h1 className="tight">Captions for number {n}</h1><p className="sub">{covered ? (open ? 'Still taking captions' : 'Closed to new captions') : tidy ? 'Hide anything you don’t want on the big screen' : data.shared ? 'The results are shared, so names are showing' : 'Vote for your favorite. Tap a caption to reveal who wrote it.'}</p></div>
-      </div>
-      {covered ? (
-        <section className="cover">
-          <p className="tally" role="status"><strong>{all.length}</strong> of {plural(data.guests, 'guest')} sent a caption</p>
-          <div className="meter" aria-hidden="true"><i style={{ width: `${data.guests ? (all.length / data.guests) * 100 : 0}%` }} /></div>
-          <button className="btn main" disabled={all.length === 0} onClick={() => { uncovered.add(n); setCovered(false) }}>{all.length ? 'Reveal the captions' : 'Waiting for captions'}</button>
-        </section>
-      ) : visible.length === 0 ? (
-        <p className="empty">No captions yet. They’ll appear here as guests send them.</p>
-      ) : (
-        <ul className="caps">
-          {visible.map((c) => (
-            <li key={c.id} className={`${c.won ? 'won' : ''} ${c.hidden ? 'off' : ''}`}>
-              {tidy ? (
-                <div className="cap"><span>{c.text}</span>
-                  <button className="btn small" onClick={() => run(api.hide(code, c.id, !c.hidden))}>{c.hidden ? 'Show' : 'Hide'}</button></div>
-              ) : (
-                <div className="cap">
-                  {data.shared ? <span>{c.text}</span> : <button className="text" onClick={() => setShown(c)}>{c.text}</button>}
-                  {c.by && <b>{c.by}{c.won ? ', 1 point' : ''}</b>}
-                  <div className="vote">
-                    <button className="btn small heart" aria-pressed={c.voted} onClick={() => run(api.vote(code, c.id, !c.voted))}>
-                      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 20.5C5 15.6 2.5 12.3 2.5 8.7A5 5 0 0 1 12 6.7a5 5 0 0 1 9.5 2c0 3.600-2.5 6.900-9.5 11.800z" /></svg>
-                      {c.voted ? 'Your vote' : 'Vote'}
-                    </button>
-                    {c.votes > 0 && <span>{plural(c.votes, 'vote')}</span>}
-                  </div>
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="tools">
-        {!data.shared && <button className="btn small" onClick={() => run(api.open(code, n, !open))}>{open ? 'Stop new captions' : 'Allow new captions'}</button>}
-        {!covered && all.length > 0 && <button className="btn small" onClick={() => setTidy(!tidy)}>{tidy ? 'Done hiding' : 'Hide a caption'}</button>}
-      </div>
-      {shown && <Reveal caption={shown} code={code} close={() => { setShown(null); void refresh() }} />}
-    </>
+    </main>
   )
 }
 
@@ -245,68 +212,60 @@ function Reveal({ caption, code, close }: { caption: Caption; code: string; clos
   )
 }
 
-function Scores({ data }: { data: HostData }) {
-  const top = data.scores[0]?.points ?? 0
-  return (
-    <>
-      <h1 className="tight">Scores</h1>
-      {data.scores.length === 0 ? <p className="empty">No points yet. Each caption that gets picked earns one.</p> : (
-        <ol className="scores">
-          {data.scores.map((s) => (
-            <li key={s.name} className={s.points === top ? 'top' : ''}><span>{s.name}</span><b>{plural(s.points, 'point')}</b></li>
-          ))}
-        </ol>
-      )}
-    </>
-  )
-}
-
 function Block({ title, children }: { title: string; children: ReactNode }) {
-  return <section className="block"><h2>{title}</h2>{children}</section>
+  return <section className="block"><h3>{title}</h3><div>{children}</div></section>
 }
 
-function Setup({ data, code, run, accept, leave }: { data: HostData; code: string; run: Act; accept: (c: string) => void; leave: () => void }) {
+function Settings({ data, code, run, accept, leave, close }: { data: HostData; code: string; run: Act; accept: (c: string) => void; leave: () => void; close: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null)
   const link = location.origin + location.pathname
   const [next, setNext] = useState('')
   const [note, setNote] = useState('')
   const [sure, setSure] = useState(false)
+  useEffect(() => { ref.current?.showModal() }, [])
   const total = data.pictures.length
+  const open = data.pictures.some((p) => p.open)
   const change = async (e: FormEvent) => {
     e.preventDefault()
     try { await api.newCode(code, next); accept(next.trim()); setNext(''); setNote('Host code changed.') } catch (x) { setNote((x as AppError).message) }
   }
+  const openAll = async (on: boolean) => { for (const p of data.pictures) if (p.open !== on) await api.open(code, p.n, on) }
   return (
-    <>
-      <h1 className="tight">Set up</h1>
-      <div className="blocks">
-        <Block title="Invite guests">
-          {sample ? <p>The QR code for your slide will go here once the app is online.</p> : <><Qr text={link} /><p>Guests scan this, or open <b>{link.replace(/^https?:\/\//, '').replace(/\/$/, '')}</b></p></>}
-        </Block>
-        <Block title="How many photos and videos?">
+    <dialog ref={ref} className="settings" onClose={close} aria-labelledby="settings-title" onClick={(e) => { if (e.target === e.currentTarget) close() }}>
+      <div className="in">
+        <header><h2 id="settings-title">Settings</h2><button className="link" onClick={close}>Close</button></header>
+        <Block title="Photos and videos">
           <div className="stepper">
             <button className="btn sq" aria-label="One fewer" disabled={total <= 1} onClick={() => run(api.total(code, total - 1))}>−</button>
             <output>{total}</output>
             <button className="btn sq" aria-label="One more" disabled={total >= 60} onClick={() => run(api.total(code, total + 1))}>+</button>
           </div>
         </Block>
-        <Block title="Host code">
-          <form onSubmit={change}>
-            <label htmlFor="new">New code</label>
-            <input id="new" className="field" value={next} autoComplete="off" autoCorrect="off" spellCheck={false} onChange={(e) => setNext(e.target.value)} />
-            <p className="note" role="status">{note}</p>
-            <button className="btn small">Change code</button>
+        {!data.shared && (
+          <Block title="New captions"><button className="btn small" onClick={() => run(openAll(!open))}>{open ? 'Stop new captions' : 'Allow new captions'}</button></Block>
+        )}
+        {data.scores.length > 0 && (
+          <Block title="Scores"><ol className="scores">{data.scores.map((s) => <li key={s.name}>{s.name}<b>{plural(s.points, 'point')}</b></li>)}</ol></Block>
+        )}
+        <Block title="Invite guests">
+          {sample ? <p>The QR code goes here once the app is online.</p> : <><Qr text={link} /><p>{link.replace(/^https?:\/\//, '').replace(/\/$/, '')}</p></>}
+        </Block>
+        <Block title="Change host code">
+          <form className="inline" onSubmit={change}>
+            <input className="field" aria-label="New host code" value={next} autoComplete="off" autoCorrect="off" spellCheck={false} onChange={(e) => setNext(e.target.value)} />
+            <button className="btn small">Change</button>
           </form>
-          <button className="link" onClick={leave}>Leave host side on this device</button>
+          {note && <p role="status">{note}</p>}
         </Block>
         <Block title="Start over">
-          <p>Clears every guest, caption and point. Use it after a practice run.</p>
           {sure ? (
-            <div className="tools"><button className="btn small danger" onClick={() => { setSure(false); void run(api.clear(code)) }}>Yes, clear everything</button><button className="btn small" onClick={() => setSure(false)}>Keep it</button></div>
+            <><p>This deletes every guest, caption and vote.</p><div className="inline"><button className="btn small danger" onClick={() => { setSure(false); void run(api.clear(code)) }}>Yes, clear everything</button><button className="btn small" onClick={() => setSure(false)}>Keep it</button></div></>
           ) : <button className="btn small" onClick={() => setSure(true)}>Clear everything</button>}
         </Block>
+        <button className="link" onClick={leave}>Leave host side on this phone</button>
+        {!live && !sample && <p className="offline">Practice mode: nothing is shared between phones until the database is connected.</p>}
       </div>
-      {!live && !sample && <p className="offline">Practice mode: nothing is shared between phones until the database is connected.</p>}
-    </>
+    </dialog>
   )
 }
 

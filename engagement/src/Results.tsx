@@ -17,12 +17,13 @@ export default function Results({ data }: { data: Data }) {
           <p>{best} point{best === 1 ? '' : 's'}{top.length > 1 ? ' each' : ''}</p>
         </section>
       )}
+      <div className="rounds">
       {numbers.map((n) => {
         const all = data.captions.filter((c) => c.n === n)
         const rest = all.filter((c) => !c.won)
         return (
           <section key={n} className="round">
-            <h2><span className="orb lit">{n}</span><span className="sr">Number {n}</span></h2>
+            <h2><span className="orb done"><span className="sr">Number </span>{n}</span></h2>
             <div>
               {all.filter((c) => c.won).map((c) => (
                 <figure key={c.id} className="best"><blockquote>{c.text}</blockquote><figcaption><b>{c.by}</b>{c.own ? ' (you)' : ''}{votes(c.votes)}</figcaption></figure>
@@ -34,6 +35,7 @@ export default function Results({ data }: { data: Data }) {
           </section>
         )
       })}
+      </div>
     </div>
   )
 }

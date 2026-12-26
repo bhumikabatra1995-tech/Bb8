@@ -5,10 +5,12 @@ are projected with a number each; guests send a caption for each number.
 
 - **Guests** open the app, add a name, and write captions beside the numbers.
 - **Hosts** tap "Host", enter the host code, and see each number's captions
-  without names. Tapping one reveals who wrote it and gives them a point.
+  without names. Each host has one vote per number. Tapping a caption reveals
+  who wrote it and gives them a point. Once every number has a vote, hosts can
+  share the results, names included, with every guest's phone.
 
 Guests never receive other people's captions, and hosts never receive a name
-until its caption is picked. The database enforces both.
+until its caption is picked or the results are shared. The database enforces both.
 
 ## Put it online
 

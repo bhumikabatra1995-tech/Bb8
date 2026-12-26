@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { api, AppError, saved, type Me } from './backend'
-import { Sticker } from './Decor'
+import { Burst, Sticker } from './Decor'
+import Results from './Results'
 import { go, usePoll } from './util'
 
 const MAX = 140
@@ -16,6 +17,16 @@ export default function Guest({ route }: { route: string[] }) {
     )
   }
   if (!me.name || route[0] === 'name') return <Join me={me} refresh={refresh} />
+  if (me.results) {
+    return (
+      <main className="page wide">
+        <div className="once"><Burst /></div>
+        <header className="results-head"><Sticker /><h1>The results are in</h1></header>
+        <Results data={me.results} />
+        <p className="results-foot"><button className="link" onClick={() => go('host')}>Host</button></p>
+      </main>
+    )
+  }
   return <Sheet me={me} refresh={refresh} />
 }
 
@@ -49,7 +60,7 @@ function Join({ me, refresh }: { me: Me; refresh: () => Promise<void> }) {
         <label htmlFor="name">Your name</label>
         <input id="name" className="field" value={name} maxLength={30} autoComplete="given-name" autoCapitalize="words" enterKeyHint="go"
           aria-describedby="name-note" onChange={(e) => setName(e.target.value)} />
-        <p id="name-note" className={problem ? 'note bad' : 'note'} role="status">{problem || 'It stays hidden until your caption is picked.'}</p>
+        <p id="name-note" className={problem ? 'note bad' : 'note'} role="status">{problem || 'Your captions stay anonymous until the results.'}</p>
         <button className="btn main" disabled={busy}>{me.name ? 'Save name' : 'Start captioning'}</button>
       </form>
       <button className="link" onClick={() => go('host')}>I’m a host</button>

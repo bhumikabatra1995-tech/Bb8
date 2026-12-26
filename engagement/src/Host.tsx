@@ -2,6 +2,7 @@ import qrcode from 'qrcode-generator'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { api, AppError, live, PRACTICE_CODE, sample, saved, type Caption, type Host as HostData } from './backend'
 import { Burst, Strand } from './Decor'
+import Results from './Results'
 import { go, usePoll } from './util'
 
 const KEY = 'caption-host-code'
@@ -33,7 +34,7 @@ function Door({ accept }: { accept: (c: string) => void }) {
   return (
     <main className="page mid join">
       <h1>Hosts only</h1>
-      <p className="lead">See every caption, reveal who wrote it, and keep score.</p>
+      <p className="lead">See every caption, vote for your favorites, and share the results.</p>
       <form onSubmit={submit} noValidate>
         <label htmlFor="code">Host code</label>
         <input id="code" className="field code" value={code} autoComplete="off" autoCapitalize="characters" autoCorrect="off" spellCheck={false} enterKeyHint="go"
@@ -60,15 +61,17 @@ function Desk({ code, route, accept, leave }: { code: string; route: string[]; a
 
   const n = Number(route[0])
   const picture = data.pictures.find((p) => p.n === n)
+  const results = route[0] === 'results' && data.shared
   const tab = route[0] === 'scores' ? 'scores' : route[0] === 'setup' ? 'setup' : ''
   return (
     <main className="page wide">
       {(problem || error) && <p className="offline" role="alert">{problem || error?.message}</p>}
       {picture ? <Captions key={n} n={n} data={data} code={code} run={run} refresh={refresh} />
+        : results ? <Shown data={data} />
         : tab === 'scores' ? <Scores data={data} />
         : tab === 'setup' ? <Setup data={data} code={code} run={run} accept={accept} leave={leave} />
-        : <Pictures data={data} />}
-      {!picture && (
+        : <Pictures data={data} code={code} run={run} />}
+      {!picture && !results && (
         <nav className="tabs" aria-label="Host">
           {[['', 'Captions'], ['scores', 'Scores'], ['setup', 'Set up']].map(([to, label]) => (
             <button key={label} aria-current={tab === to ? 'page' : undefined} onClick={() => go(to ? `host-${to}` : 'host')}>{label}</button>
@@ -79,7 +82,50 @@ function Desk({ code, route, accept, leave }: { code: string; route: string[]; a
   )
 }
 
-function Pictures({ data }: { data: HostData }) {
+function Shown({ data }: { data: HostData }) {
+  const captions = data.captions.filter((c) => !c.hidden).map((c) => ({ ...c, by: c.by ?? '' }))
+    .sort((a, b) => Number(b.won) - Number(a.won) || b.votes - a.votes)
+  return (
+    <>
+      <div className="once"><Burst /></div>
+      <header className="bar"><button className="link" onClick={() => go('host')}>‹ Back to host side</button></header>
+      <header className="results-head"><h1>The results are in</h1></header>
+      <Results data={{ captions, scores: data.scores }} />
+    </>
+  )
+}
+
+const votedOn = (data: HostData, n: number) => data.captions.some((c) => c.n === n && !c.hidden && (c.picked || c.votes > 0))
+
+/** Appears under the numbers: progress, then the button that sends results to every phone. */
+function Share({ data, code, run }: { data: HostData; code: string; run: Act }) {
+  const [sure, setSure] = useState(false)
+  const rounds = data.pictures.map((p) => p.n).filter((n) => data.captions.some((c) => c.n === n && !c.hidden))
+  const left = rounds.filter((n) => !votedOn(data, n))
+  if (data.shared) {
+    return (
+      <section className="share">
+        <h2>The results are on everyone’s phones</h2>
+        <div className="tools"><button className="btn main" onClick={() => go('host-results')}>Show them on this screen</button>
+          <button className="btn" onClick={() => run(api.share(code, false))}>Take the results back</button></div>
+      </section>
+    )
+  }
+  if (!rounds.length) return null
+  return (
+    <section className="share">
+      <h2>{left.length ? `Voted on ${rounds.length - left.length} of ${rounds.length}` : 'Every number has a vote'}</h2>
+      <p>{sure ? 'Everyone will see the winners, all the captions and who wrote them. New captions will stop.'
+        : left.length ? `Still to vote on: ${left.join(', ')}. Then you can share the results.` : 'You’re ready to send the results to everyone’s phone.'}</p>
+      <div className="tools">
+        {sure ? <><button className="btn main" onClick={() => { setSure(false); void run(api.share(code, true)) }}>Yes, share with everyone</button><button className="btn" onClick={() => setSure(false)}>Not yet</button></>
+          : <button className="btn main" disabled={left.length > 0} onClick={() => setSure(true)}>Share the results</button>}
+      </div>
+    </section>
+  )
+}
+
+function Pictures({ data, code, run }: { data: HostData; code: string; run: Act }) {
   return (
     <>
       <h1 className="tight">Pick a number to see its captions</h1>
@@ -88,11 +134,12 @@ function Pictures({ data }: { data: HostData }) {
         onPick={(n) => go(`host-${n}`)}
         bulbs={data.pictures.map(({ n, open }) => {
           const all = data.captions.filter((c) => c.n === n)
-          const won = all.some((c) => c.picked)
+          const won = votedOn(data, n)
           const note = `${all.length} of ${data.guests} sent${open ? '' : ', closed'}`
-          return { n, state: won ? 'won' : all.length ? 'done' : open ? 'todo' : 'closed', note, label: `Number ${n}, ${note}${won ? ', winner picked' : ''}` }
+          return { n, state: won ? 'won' : all.length ? 'done' : open ? 'todo' : 'closed', note, label: `Number ${n}, ${note}${won ? ', voted on' : ''}` }
         })}
       />
+      <Share data={data} code={code} run={run} />
     </>
   )
 }
@@ -121,7 +168,7 @@ function Captions({ n, data, code, run, refresh }: { n: number; data: HostData; 
       </header>
       <div className="head">
         <div className="orb lit" aria-hidden="true">{n}</div>
-        <div><h1 className="tight">Captions for number {n}</h1><p className="sub">{covered ? (open ? 'Still taking captions' : 'Closed to new captions') : tidy ? 'Hide anything you don’t want on the big screen' : 'Tap a favorite to reveal who wrote it'}</p></div>
+        <div><h1 className="tight">Captions for number {n}</h1><p className="sub">{covered ? (open ? 'Still taking captions' : 'Closed to new captions') : tidy ? 'Hide anything you don’t want on the big screen' : data.shared ? 'The results are shared, so names are showing' : 'Vote for your favorite. Tap a caption to reveal who wrote it.'}</p></div>
       </div>
       {covered ? (
         <section className="cover">
@@ -134,19 +181,29 @@ function Captions({ n, data, code, run, refresh }: { n: number; data: HostData; 
       ) : (
         <ul className="caps">
           {visible.map((c) => (
-            <li key={c.id} className={`${c.picked ? 'won' : ''} ${c.hidden ? 'off' : ''}`}>
+            <li key={c.id} className={`${c.won ? 'won' : ''} ${c.hidden ? 'off' : ''}`}>
               {tidy ? (
                 <div className="cap"><span>{c.text}</span>
                   <button className="btn small" onClick={() => run(api.hide(code, c.id, !c.hidden))}>{c.hidden ? 'Show' : 'Hide'}</button></div>
               ) : (
-                <button className="cap" onClick={() => setShown(c)}><span>{c.text}</span>{c.by && <b>{c.by}, 1 point</b>}</button>
+                <div className="cap">
+                  {data.shared ? <span>{c.text}</span> : <button className="text" onClick={() => setShown(c)}>{c.text}</button>}
+                  {c.by && <b>{c.by}{c.won ? ', 1 point' : ''}</b>}
+                  <div className="vote">
+                    <button className="btn small heart" aria-pressed={c.voted} onClick={() => run(api.vote(code, c.id, !c.voted))}>
+                      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 20.5C5 15.6 2.5 12.3 2.5 8.7A5 5 0 0 1 12 6.7a5 5 0 0 1 9.5 2c0 3.600-2.5 6.900-9.5 11.800z" /></svg>
+                      {c.voted ? 'Your vote' : 'Vote'}
+                    </button>
+                    {c.votes > 0 && <span>{plural(c.votes, 'vote')}</span>}
+                  </div>
+                </div>
               )}
             </li>
           ))}
         </ul>
       )}
       <div className="tools">
-        <button className="btn small" onClick={() => run(api.open(code, n, !open))}>{open ? 'Stop new captions' : 'Allow new captions'}</button>
+        {!data.shared && <button className="btn small" onClick={() => run(api.open(code, n, !open))}>{open ? 'Stop new captions' : 'Allow new captions'}</button>}
         {!covered && all.length > 0 && <button className="btn small" onClick={() => setTidy(!tidy)}>{tidy ? 'Done hiding' : 'Hide a caption'}</button>}
       </div>
       {shown && <Reveal caption={shown} code={code} close={() => { setShown(null); void refresh() }} />}

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { api, AppError, saved, type Me } from './backend'
-import { Burst, Sticker } from './Decor'
+import { Burst, Sparkles, Sticker } from './Decor'
 import Results from './Results'
 import { Mode } from './Mode'
 import { usePoll } from './util'
@@ -117,9 +117,12 @@ function Sheet({ me, refresh }: { me: Me; refresh: () => Promise<void> }) {
               <li key={n} className={won ? 'won' : open ? '' : 'closed'}>
                 <span className={`orb ${won || sent ? 'done' : open ? 'ready' : 'todo'}`} aria-hidden="true">{n}{sent && <Tick />}</span>
                 <div>
+                  <div className={won ? 'sparkly' : ''}>
+                    {won && <Sparkles />}
                   <Box id={`cap${n}`} label={`Caption for number ${n}`} value={text} readOnly={!open}
                     onChange={(v) => { setJustSent(false); setProblems(({ [n]: _, ...rest }) => rest); update((d) => ({ ...d, [n]: v })) }}
                     onBlur={() => { if (!text.trim()) drop(n) }} />
+                  </div>
                   <p className={problems[n] ? 'note bad' : 'note'} id={`cap${n}-note`}>
                     {problems[n] ?? status}<span className="sr">{quiet}</span>
                     {text.length > MAX - 30 && open && <span className="count">{MAX - text.length} left</span>}

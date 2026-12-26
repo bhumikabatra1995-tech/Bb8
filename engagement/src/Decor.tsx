@@ -92,6 +92,25 @@ export function Sticker({ small = false }: { small?: boolean }) {
   )
 }
 
+/** Little stars twinkling around the edge of a box, never over its words. */
+export function Sparkles({ count = 22 }: { count?: number }) {
+  return (
+    <span className="sparkles" aria-hidden="true">
+      {Array.from({ length: count }, (_, i) => {
+        const along = `${((Math.floor(i / 2) + 0.15 + rand(i + 3) * 0.7) / Math.ceil(count / 2)) * 100}%`
+        const big = rand(i + 60) > 0.62
+        return (
+          <i
+            key={i}
+            className={big ? 'big' : ''}
+            style={{ left: along, top: i % 2 ? '100%' : '0%', marginTop: (rand(i + 20) - 0.5) * 7, animationDelay: `${-rand(i + 41) * 2.6}s`, animationDuration: `${1.5 + rand(i + 77) * 1.5}s` }}
+          />
+        )
+      })}
+    </span>
+  )
+}
+
 export type Bulb = { n: number; state: 'todo' | 'ready' | 'done'; label: string }
 
 /** The numbers as bulbs on one string. Lit means voted on. Tapping one jumps to it. */

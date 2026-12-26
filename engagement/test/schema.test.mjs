@@ -54,10 +54,12 @@ let r = (await call('me', A)).results
 assert.deepEqual(r.captions.map((c) => [c.n, c.by, c.votes, c.won, c.own]), [[1, 'Dev', 2, true, false], [1, 'Asha K', 0, false, true], [2, 'Dev', 1, true, false]])
 assert.deepEqual(r.scores, [{ name: 'Dev', points: 2 }])
 await fails(call('submit', A, 3, 'late'), 'closed')
+await fails(call('vote', code, V, a1, true), 'decided')
 await call('pick', code, a1, true); r = (await call('me', A)).results
 assert.deepEqual(r.captions.filter((c) => c.won).map((c) => c.by), ['Asha K', 'Dev'], 'a host pick beats the vote')
 await call('pick', code, a1, false); await call('share', code, false)
 assert.equal((await call('me', A)).results, null); assert.deepEqual((await call('host', code)).scores, [])
+await call('pick', code, b1, true); await fails(call('vote', code, V, a1, true), 'decided'); await call('pick', code, b1, false); await call('vote', code, V, a1, true)
 await call('hide', code, b1, true); assert.equal((await call('host', code)).captions[1].votes, 0)
 
 await call('open', code, 2, false); await fails(call('submit', A, 2, 'x'), 'closed')

@@ -92,25 +92,15 @@ export function Sticker({ small = false }: { small?: boolean }) {
   )
 }
 
-export type Bulb = { n: number; state: 'todo' | 'done' | 'closed' | 'won'; note: string; label: string }
+export type Bulb = { n: number; state: 'todo' | 'ready' | 'done'; label: string }
 
-/** The picture numbers, hung as lit bulbs on strings of three. */
+/** The numbers as bulbs on one string. Lit means voted on. Tapping one jumps to it. */
 export function Strand({ bulbs, onPick }: { bulbs: Bulb[]; onPick: (n: number) => void }) {
-  const rows: Bulb[][] = []
-  for (let i = 0; i < bulbs.length; i += 3) rows.push(bulbs.slice(i, i + 3))
   return (
-    <div className="strands">
-      {rows.map((row) => (
-        <div className="strand" key={row[0].n}>
-          <svg viewBox="0 0 300 40" preserveAspectRatio="none" aria-hidden="true"><path d="M-20 0Q150 56 320 0" /></svg>
-          {row.map((b) => (
-            <button key={b.n} className={`hang ${b.state}`} onClick={() => onPick(b.n)} aria-label={b.label}>
-              <span className="orb">{b.n}</span>
-              <small>{b.note}</small>
-            </button>
-          ))}
-        </div>
+    <nav className="strand" aria-label="Jump to a number">
+      {bulbs.map((b) => (
+        <button key={b.n} onClick={() => onPick(b.n)} aria-label={b.label}><span className={`orb ${b.state}`}>{b.n}</span></button>
       ))}
-    </div>
+    </nav>
   )
 }

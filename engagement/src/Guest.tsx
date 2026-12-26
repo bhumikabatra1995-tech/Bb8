@@ -2,13 +2,13 @@ import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { api, AppError, saved, type Me } from './backend'
 import { Burst, Sticker } from './Decor'
 import Results from './Results'
-import { go, usePoll } from './util'
+import { Mode } from './Mode'
+import { usePoll } from './util'
 
 const MAX = 140
 
-export default function Guest({ route }: { route: string[] }) {
+export default function Guest() {
   const { data: me, error, refresh } = usePoll(api.me, 5000)
-
   if (!me) {
     return (
       <main className="page mid">
@@ -16,67 +16,45 @@ export default function Guest({ route }: { route: string[] }) {
       </main>
     )
   }
-  if (!me.name || route[0] === 'name') return <Join me={me} refresh={refresh} />
   if (me.results) {
     return (
       <main className="page wide">
         <div className="once"><Burst /></div>
-        <header className="results-head"><Sticker /><h1>The results are in</h1></header>
+        <header className="top"><Sticker /><h1>The results are in</h1><Mode on="guest" /></header>
         <Results data={me.results} />
-        <p className="results-foot"><button className="link to-host" onClick={() => go('host')}>Host</button></p>
       </main>
     )
   }
   return <Sheet me={me} refresh={refresh} />
 }
 
-function Join({ me, refresh }: { me: Me; refresh: () => Promise<void> }) {
-  const [name, setName] = useState(me.name ?? '')
-  const [busy, setBusy] = useState(false)
-  const [problem, setProblem] = useState('')
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!name.trim()) return setProblem('Add your name first.')
-    setBusy(true)
-    setProblem('')
-    try {
-      await api.join(name)
-      await refresh()
-      go('')
-    } catch (x) {
-      setProblem((x as AppError).message)
-    }
-    setBusy(false)
-  }
-
-  return (
-    <main className="page mid join">
-      <Sticker />
-      <p className="names">Aarohee <i>&amp;</i> Gautam</p>
-      <h1>Caption This</h1>
-      <p className="lead">Look at the big screen, write something funny, and let the happy couple pick a favorite.</p>
-      <form onSubmit={submit} noValidate>
-        <label htmlFor="name">Your name</label>
-        <input id="name" className="field" value={name} maxLength={30} autoComplete="given-name" autoCapitalize="words" enterKeyHint="go"
-          aria-describedby="name-note" onChange={(e) => setName(e.target.value)} />
-        <p id="name-note" className={problem ? 'note bad' : 'note'} role="status">{problem || 'Your captions stay anonymous until the results.'}</p>
-        <button className="btn main" disabled={busy}>{me.name ? 'Save name' : 'Start captioning'}</button>
-      </form>
-      <button className="link to-host" onClick={() => go('host')}>I’m a host</button>
-    </main>
-  )
-}
-
 const DRAFTS = 'caption-drafts'
 const readDrafts = (): Record<number, string> => { try { return JSON.parse(saved.get(DRAFTS) ?? '{}') } catch { return {} } }
 
-/** Every number on one page. One button sends whatever is new or changed. */
+/** The whole guest side: a name, a box for every number, and one button that sends what's new. */
 function Sheet({ me, refresh }: { me: Me; refresh: () => Promise<void> }) {
   const [drafts, setDrafts] = useState(readDrafts)
   const [problems, setProblems] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState(false)
   const [justSent, setJustSent] = useState(false)
+  const [name, setName] = useState(() => me.name ?? saved.get('caption-name') ?? '')
+  const [renaming, setRenaming] = useState(false)
+  const [nameProblem, setNameProblem] = useState('')
+  const nameBox = useRef<HTMLInputElement>(null)
+  const askName = !me.name || renaming
+
+  // The name saves by itself when the guest moves on to the captions.
+  const saveName = async () => {
+    const v = name.trim().replace(/\s+/g, ' ')
+    if (!v) { setNameProblem('Add your name first.'); return false }
+    if (v !== me.name) {
+      try { await api.join(v) } catch (x) { setNameProblem((x as AppError).message); return false }
+      await refresh()
+    }
+    setNameProblem('')
+    setRenaming(false)
+    return true
+  }
 
   const update = (f: (d: Record<number, string>) => Record<number, string>) =>
     setDrafts((d) => { const next = f(d); saved.set(DRAFTS, JSON.stringify(next)); return next })
@@ -95,6 +73,7 @@ function Sheet({ me, refresh }: { me: Me; refresh: () => Promise<void> }) {
   const send = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true)
+    if (askName && !(await saveName())) { setBusy(false); nameBox.current?.focus(); return }
     const failed: Record<number, string> = {}
     for (const r of waiting) {
       try { await api.submit(r.n, r.text) } catch (x) { failed[r.n] = (x as AppError).message }
@@ -109,33 +88,40 @@ function Sheet({ me, refresh }: { me: Me; refresh: () => Promise<void> }) {
   const count = waiting.length
   return (
     <main className="page sheet">
-      <header className="bar">
-        <button className="link" onClick={() => go('name')} aria-label={`Change name, currently ${me.name}`}>{me.name}</button>
-        <button className="link to-host" onClick={() => go('host')}>Host</button>
+      <header className="top">
+        <Sticker />
+        <div><p className="names">Aarohee &amp; Gautam</p><h1>Caption This</h1></div>
+        <Mode on="guest" />
       </header>
-      <div className="sheet-head">
-        <div>
-          <h1 className="tight">Your captions</h1>
-          <p className="sub">Match the number on the big screen. Send one at a time or all together.</p>
-        </div>
-        <Sticker small />
-      </div>
       <form onSubmit={send} noValidate>
+        {askName ? (
+          <div className="namebox">
+            <label htmlFor="name">Your name</label>
+            <input ref={nameBox} id="name" className="field" value={name} maxLength={30} autoComplete="given-name" autoCapitalize="words" autoFocus={renaming}
+              aria-describedby="name-note" onChange={(e) => { setName(e.target.value); saved.set('caption-name', e.target.value); setNameProblem('') }}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() } }}
+              onBlur={() => { if (name.trim()) void saveName() }} />
+            {nameProblem && <p id="name-note" className="note bad" role="alert">{nameProblem}</p>}
+          </div>
+        ) : (
+          <p className="hello">Playing as <button type="button" className="link" onClick={() => { setName(me.name ?? ''); setRenaming(true) }} aria-label={`${me.name}, change name`}>{me.name}</button></p>
+        )}
+        <p className="hint">Match the number on the big screen.</p>
         <ol className="rows">
           {rows.map(({ n, mine, text, open, unsent }) => {
-            const status = mine?.picked ? 'They picked yours!'
-              : !open ? (unsent ? 'Closed before this was sent' : mine ? 'Sent, now closed' : 'Closed')
-              : unsent ? (mine ? 'Edited, not sent yet' : 'Not sent yet') : mine ? 'Sent' : ''
-            const look = mine?.picked ? 'won' : mine && !unsent ? 'done' : open ? 'todo' : 'closed'
+            const won = !!mine?.picked
+            const sent = !!mine && !unsent
+            const status = won ? 'They picked yours!' : !open ? (unsent ? 'Closed before this was sent' : 'Closed') : ''
+            const quiet = won || !open ? '' : sent ? 'Sent' : unsent ? 'Not sent yet' : ''
             return (
-              <li key={n} className={look}>
-                <span className="orb" aria-hidden="true">{n}</span>
+              <li key={n} className={won ? 'won' : open ? '' : 'closed'}>
+                <span className={`orb ${won || sent ? 'done' : open ? 'ready' : 'todo'}`} aria-hidden="true">{n}{sent && <Tick />}</span>
                 <div>
                   <Box id={`cap${n}`} label={`Caption for number ${n}`} value={text} readOnly={!open}
                     onChange={(v) => { setJustSent(false); setProblems(({ [n]: _, ...rest }) => rest); update((d) => ({ ...d, [n]: v })) }}
                     onBlur={() => { if (!text.trim()) drop(n) }} />
                   <p className={problems[n] ? 'note bad' : 'note'} id={`cap${n}-note`}>
-                    <span>{problems[n] ?? status}</span>
+                    {problems[n] ?? status}<span className="sr">{quiet}</span>
                     {text.length > MAX - 30 && open && <span className="count">{MAX - text.length} left</span>}
                   </p>
                 </div>
@@ -143,9 +129,9 @@ function Sheet({ me, refresh }: { me: Me; refresh: () => Promise<void> }) {
             )
           })}
         </ol>
-        <div className="sendbar">
+        <div className="dock">
           <button className="btn main" disabled={busy || count === 0}>
-            {busy ? 'Sending…' : count > 0 ? `Send ${count} caption${count === 1 ? '' : 's'}` : justSent ? 'Sent!' : me.mine.length ? 'Everything is sent' : 'Write a caption to send'}
+            {busy ? 'Sending…' : count > 0 ? `Send ${count} caption${count === 1 ? '' : 's'}` : justSent ? 'Sent!' : me.mine.length ? 'All sent. You can still edit.' : 'Write a caption to send'}
           </button>
           <span className="sr" role="status">{justSent ? 'Your captions were sent' : Object.keys(problems).length ? 'Some captions were not sent' : ''}</span>
         </div>
@@ -153,6 +139,8 @@ function Sheet({ me, refresh }: { me: Me; refresh: () => Promise<void> }) {
     </main>
   )
 }
+
+const Tick = () => <svg className="tick" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10.5l3.5 3.5L15 6.5" /></svg>
 
 /** A text box that grows with its caption. */
 function Box({ id, label, value, readOnly, onChange, onBlur }: { id: string; label: string; value: string; readOnly: boolean; onChange: (v: string) => void; onBlur: () => void }) {
@@ -163,7 +151,7 @@ function Box({ id, label, value, readOnly, onChange, onBlur }: { id: string; lab
     el.style.height = `${el.scrollHeight + 2}px`
   }, [value])
   return (
-    <textarea ref={ref} id={id} className="field" rows={2} maxLength={MAX} value={value} readOnly={readOnly}
+    <textarea ref={ref} id={id} className="field" rows={1} maxLength={MAX} value={value} readOnly={readOnly}
       aria-label={label} aria-describedby={`${id}-note`} onChange={(e) => onChange(e.target.value)} onBlur={onBlur} />
   )
 }

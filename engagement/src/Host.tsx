@@ -1,7 +1,7 @@
 import qrcode from 'qrcode-generator'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
 import { api, AppError, hostCode, live, PRACTICE_CODE, sample, type Caption, type Host as HostData } from './backend'
-import { Burst, Sticker, Strand } from './Decor'
+import { Burst, Sparkles, Sticker, Strand } from './Decor'
 import { Mode } from './Mode'
 import Results from './Results'
 import { go, usePoll } from './util'
@@ -120,7 +120,8 @@ const jump = (n: number) => document.getElementById(`round${n}`)?.scrollIntoView
 function Row({ c, shared, vote, reveal, hide }: { c: Caption; shared: boolean; vote: () => void; reveal: () => void; hide: () => void }) {
   const [more, setMore] = useState(false)
   return (
-    <li className={`cap ${c.voted ? 'mine' : ''} ${c.won ? 'won' : ''}`}>
+    <li className={`cap ${c.voted || c.won ? 'sparkly' : ''} ${c.voted ? 'mine' : ''}`}>
+      {(c.voted || c.won) && <Sparkles />}
       <button className="pick" aria-pressed={c.voted} onClick={vote}>
         <svg className="heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5C5 15.6 2.5 12.3 2.5 8.7A5 5 0 0 1 12 6.7a5 5 0 0 1 9.5 2c0 3.6-2.5 6.9-9.5 11.8z" /></svg>
         <span>{c.text}{c.by && <b>{c.by}{c.won ? ', winner' : ''}</b>}</span>

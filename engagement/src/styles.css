@@ -119,11 +119,8 @@ textarea.field { resize: none; overflow: hidden; }
 .dots3 { min-height: 44px; border: 0; background: none; color: var(--soft); }
 .dots3 svg { width: 20px; height: 20px; fill: currentColor; display: block; margin: auto; }
 .more { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; padding: 0 12px 12px; }
-.mine, .cap.won { background: var(--white); color: var(--navy); border-color: var(--white); }
-.mine .heart path { fill: var(--navy); stroke: var(--navy); }
-.cap.won:not(.mine) .heart path { stroke: var(--navy); }
-.mine .dots3, .won .dots3 { color: #3c4870; }
-.more .btn { color: var(--white); }
+.mine, .cap.won { background: #263f94; border-color: var(--ice); }
+.mine .heart path { fill: var(--ice); }
 @media (hover: hover) { .cap:has(.pick:hover) { border-color: var(--white); } }
 .cap p { padding: 11px 12px; color: var(--soft); }
 .cap:has(p) { grid-template-columns: minmax(0, 1fr) auto; }
